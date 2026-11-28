@@ -1,19 +1,33 @@
 spring:
   application:
     name: finflow
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:finflow}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:root}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+  flyway:
+    enabled: true
 
 
 server:
   port: ${PORT:8080}
 
 
+auth:
+  jwt:
+    secret: ${JWT_SECRET:finflow-local-dev-secret-key-2026-change-before-production}
+    access-token-minutes: ${JWT_ACCESS_TOKEN_MINUTES:15}
+
+
 springdoc:
   api-docs:
     path: /v3/api-docs
-
   swagger-ui:
     path: /swagger-ui.html
     operations-sorter: method
     tags-sorter: alpha
-
   show-actuator: false
