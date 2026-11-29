@@ -1,6 +1,9 @@
 package com.example.finflow.modules.transaction;
 
 import com.example.finflow.modules.auth.security.AuthPrincipal;
+import com.example.finflow.modules.payment.provider.PaymentProvider;
+import com.example.finflow.modules.payment.provider.PaymentResult;
+import com.example.finflow.modules.payment.provider.PaymentStatus;
 import com.example.finflow.modules.transaction.dto.request.DepositRequest;
 import com.example.finflow.modules.transaction.dto.request.WithdrawalRequest;
 import com.example.finflow.modules.transaction.dto.response.TransactionResponse;
@@ -29,16 +32,19 @@ public class TransactionServiceImpl implements TransactionService {
     private final WalletRepository walletRepository;
     private final TransactionRepository transactionRepository;
     private final TransactionMapper transactionMapper;
+    private final PaymentProvider paymentProvider;
 
-    //receives the repositories and mapper used by transaction operations
+    //receives the repositories, mapper, and provider used by transaction operations
     public TransactionServiceImpl(
         WalletRepository walletRepository,
         TransactionRepository transactionRepository,
-        TransactionMapper transactionMapper
+        TransactionMapper transactionMapper,
+        PaymentProvider paymentProvider
     ) {
         this.walletRepository = walletRepository;
         this.transactionRepository = transactionRepository;
         this.transactionMapper = transactionMapper;
+        this.paymentProvider = paymentProvider;
     }
 
     //validates, processes, and credits a deposit in the same database transaction
@@ -77,16 +83,21 @@ public class TransactionServiceImpl implements TransactionService {
             )
         );
 
-        //marks processing and invokes the temporary always-successful provider integration
+        //marks processing and sends the deposit to the configured provider
         transaction.markProcessing();
-        boolean successful = sendToPaymentProvider(transaction);
+        PaymentResult paymentResult = paymentProvider.deposit(transaction);
+        transaction.recordProviderReference(paymentResult.providerReference());
 
-        //completes the deposit and wallet credit atomically, or records provider failure
-        if (successful) {
-            wallet.deposit(request.amount());
-            transaction.complete(null);
-        } else {
-            transaction.fail("Payment provider rejected the deposit");
+        //updates the wallet and transaction according to the provider result
+        switch (paymentResult.paymentStatus()) {
+            case SUCCESS -> {
+                wallet.deposit(request.amount());
+                transaction.complete(paymentResult.providerReference());
+            }
+            case FAILED -> transaction.fail(paymentResult.failureReason());
+            case PENDING -> {
+                //keeps the transaction processing until the provider confirms its outcome
+            }
         }
 
         //flushes changes before creating the transaction response
@@ -132,16 +143,21 @@ public class TransactionServiceImpl implements TransactionService {
             )
         );
 
-        //marks processing and invokes the temporary always-successful provider integration
+        //marks processing and sends the withdrawal to the configured provider
         transaction.markProcessing();
-        boolean successful = sendToPaymentProvider(transaction);
+        PaymentResult paymentResult = paymentProvider.withdraw(transaction);
+        transaction.recordProviderReference(paymentResult.providerReference());
 
-        //keeps the reserved debit on success or releases it if the provider rejects the withdrawal
-        if (successful) {
-            transaction.complete(null);
-        } else {
-            wallet.deposit(request.amount());
-            transaction.fail("Payment provider rejected the withdrawal");
+        //keeps or releases reserved funds according to the provider result
+        switch (paymentResult.paymentStatus()) {
+            case SUCCESS -> transaction.complete(paymentResult.providerReference());
+            case FAILED -> {
+                wallet.deposit(request.amount());
+                transaction.fail(paymentResult.failureReason());
+            }
+            case PENDING -> {
+                //keeps the withdrawal funds reserved until the provider confirms its outcome
+            }
         }
 
         //flushes changes before creating the transaction response
@@ -200,11 +216,6 @@ public class TransactionServiceImpl implements TransactionService {
             );
         }
         return transactionMapper.toResponse(existing);
-    }
-
-    //temporarily treats every provider request as successful until the integration is implemented
-    private boolean sendToPaymentProvider(Transaction transaction) {
-        return true;
     }
 
     //creates a unique internal transaction reference

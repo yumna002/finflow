@@ -132,6 +132,11 @@ public class Transaction {
         this.providerReference = providerReference;
     }
 
+    //records the provider reference while a transaction is still processing or has failed
+    public void recordProviderReference(String providerReference) {
+        this.providerReference = providerReference;
+    }
+
     public void fail(String failureReason) {
         transactionStatus = TransactionStatus.FAILED;
         this.failureReason = failureReason;
