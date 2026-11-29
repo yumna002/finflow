@@ -1,6 +1,7 @@
 package com.example.finflow.modules.wallet.entity;
 
 import com.example.finflow.modules.auth.entity.User;
+import com.example.finflow.modules.transaction.entity.Transaction;
 import com.example.finflow.modules.wallet.enums.WalletCurrency;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -12,6 +13,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -19,6 +21,8 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(
@@ -49,6 +53,9 @@ public class Wallet {
     @Column(nullable = false, length = 3)
     private WalletCurrency currency;
 
+    @OneToMany(mappedBy = "wallet")
+    private List<Transaction> transactions = new ArrayList<>();
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -78,6 +85,10 @@ public class Wallet {
 
     public void deposit(BigDecimal amount) {
         balance = balance.add(amount);
+    }
+
+    public void withdraw(BigDecimal amount) {
+        balance = balance.subtract(amount);
     }
 
     public Long getId() {

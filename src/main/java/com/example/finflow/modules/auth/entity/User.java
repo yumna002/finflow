@@ -1,6 +1,7 @@
 package com.example.finflow.modules.auth.entity;
 
 import com.example.finflow.modules.auth.enums.RoleEnum;
+import com.example.finflow.modules.transaction.entity.Transaction;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -39,6 +40,9 @@ public class User {
 
     @OneToMany(mappedBy = "user")
     private List<AuthSession> authSessions = new ArrayList<>();
+
+    @OneToMany(mappedBy = "user")
+    private List<Transaction> transactions = new ArrayList<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

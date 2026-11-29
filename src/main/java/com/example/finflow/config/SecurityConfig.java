@@ -61,6 +61,7 @@ public class SecurityConfig {
                 "/api/v1/admin/auth/login"
             ).permitAll()
             .requestMatchers("/api/v1/wallet", "/api/v1/wallet/**").hasAuthority("user")
+            .requestMatchers("/api/v1/transactions", "/api/v1/transactions/**").hasAuthority("user")
             .anyRequest().authenticated()
         )
             .exceptionHandling(exceptions -> exceptions

@@ -2,6 +2,7 @@ package com.example.finflow.common.exception;
 
 import com.example.finflow.modules.auth.AuthException;
 import com.example.finflow.common.response.ApiResponse;
+import com.example.finflow.modules.transaction.TransactionException;
 import com.example.finflow.modules.wallet.WalletException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
@@ -26,6 +27,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(WalletException.class)
     public ResponseEntity<ApiResponse<Void>> handleWalletException(WalletException exception) {
+        return ResponseEntity
+            .status(exception.getStatus())
+            .body(new ApiResponse<>(exception.getStatus().value(), exception.getMessage(), null));
+    }
+
+    @ExceptionHandler(TransactionException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTransactionException(TransactionException exception) {
         return ResponseEntity
             .status(exception.getStatus())
             .body(new ApiResponse<>(exception.getStatus().value(), exception.getMessage(), null));
