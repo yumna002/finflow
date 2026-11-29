@@ -3,6 +3,11 @@ package com.example.finflow.modules.transaction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -25,24 +30,34 @@ import com.example.finflow.modules.wallet.entity.Wallet;
 import com.example.finflow.modules.wallet.enums.WalletCurrency;
 import com.example.finflow.modules.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
+import org.mockito.InOrder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 
 class TransactionServiceImplTest {
 
     private final WalletRepository walletRepository = mock(WalletRepository.class);
     private final TransactionRepository transactionRepository = mock(TransactionRepository.class);
     private final PaymentProvider paymentProvider = mock(PaymentProvider.class);
+    private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+    private final org.springframework.transaction.TransactionStatus transactionStatus =
+        mock(org.springframework.transaction.TransactionStatus.class);
+    private final Map<String, Transaction> persistedTransactions = new HashMap<>();
     private final TransactionServiceImpl transactionService = new TransactionServiceImpl(
         walletRepository,
         transactionRepository,
         new TransactionMapper(),
-        paymentProvider
+        paymentProvider,
+        transactionManager
     );
     private final AuthPrincipal principal = new AuthPrincipal(7L, 3L, "token-id", 0, RoleEnum.USER);
 
@@ -51,6 +66,7 @@ class TransactionServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        when(transactionManager.getTransaction(any(TransactionDefinition.class))).thenReturn(transactionStatus);
         SecurityContextHolder.getContext().setAuthentication(
             new UsernamePasswordAuthenticationToken(principal, "token")
         );
@@ -59,7 +75,20 @@ class TransactionServiceImplTest {
         wallet = new Wallet(user);
         when(walletRepository.findByUserIdForUpdate(principal.userId())).thenReturn(Optional.of(wallet));
         when(transactionRepository.save(any(Transaction.class)))
-            .thenAnswer(invocation -> invocation.getArgument(0));
+            .thenAnswer(invocation -> {
+                Transaction transaction = invocation.getArgument(0);
+                persistedTransactions.put(transaction.getReference(), transaction);
+                return transaction;
+            });
+        when(transactionRepository.findByReferenceAndUser_Id(anyString(), anyLong()))
+            .thenAnswer(invocation ->
+                Optional.ofNullable(persistedTransactions.get(invocation.getArgument(0)))
+            );
+        when(transactionRepository.sumAmountsByWalletIdAndTransactionTypeAndStatuses(
+            any(),
+            eq(TransactionType.DEPOSIT),
+            anyCollection()
+        )).thenReturn(BigDecimal.ZERO);
         when(paymentProvider.deposit(any(Transaction.class))).thenReturn(PaymentResult.success("provider-deposit"));
         when(paymentProvider.withdraw(any(Transaction.class))).thenReturn(PaymentResult.success("provider-withdrawal"));
     }
@@ -78,6 +107,10 @@ class TransactionServiceImplTest {
         assertEquals(new BigDecimal("12.50"), wallet.getBalance());
         assertEquals(TransactionStatus.COMPLETED, response.transactionStatus());
         assertEquals("provider-deposit", response.providerReference());
+        InOrder order = inOrder(transactionManager, paymentProvider);
+        order.verify(transactionManager).commit(any(org.springframework.transaction.TransactionStatus.class));
+        order.verify(paymentProvider).deposit(any(Transaction.class));
+        order.verify(transactionManager).getTransaction(any(TransactionDefinition.class));
         verify(transactionRepository).flush();
         verify(walletRepository).flush();
     }
@@ -142,6 +175,40 @@ class TransactionServiceImplTest {
         assertEquals(BigDecimal.ZERO, wallet.getBalance());
         assertEquals(TransactionStatus.PROCESSING, response.transactionStatus());
         assertEquals("provider-pending", response.providerReference());
+    }
+
+    @Test
+    void successfulWithdrawalKeepsTheReservedDebitAndCompletesTransaction() {
+        wallet.deposit(new BigDecimal("20.00"));
+
+        var response = transactionService.withdraw(
+            new WithdrawalRequest(new BigDecimal("12.50"), WalletCurrency.USD, "withdrawal-success")
+        );
+
+        assertEquals(new BigDecimal("7.50"), wallet.getBalance());
+        assertEquals(TransactionStatus.COMPLETED, response.transactionStatus());
+        assertEquals("provider-withdrawal", response.providerReference());
+    }
+
+    @Test
+    void depositRejectsInvalidAmountsBeforeCallingProvider() {
+        TransactionException exception = assertThrows(
+            TransactionException.class,
+            () -> transactionService.deposit(
+                new DepositRequest(new BigDecimal("1.001"), WalletCurrency.USD, "deposit-invalid")
+            )
+        );
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, exception.getStatus());
+        TransactionException zeroAmountException = assertThrows(
+            TransactionException.class,
+            () -> transactionService.deposit(
+                new DepositRequest(BigDecimal.ZERO, WalletCurrency.USD, "deposit-zero")
+            )
+        );
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, zeroAmountException.getStatus());
+        verify(paymentProvider, never()).deposit(any(Transaction.class));
     }
 
     @Test
